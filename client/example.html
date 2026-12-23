@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Formula Racing GP - online test</title>
+<style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0; min-height: 100vh; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        background: radial-gradient(circle at 50% 0%, #17301a, #0a1208 60%, #050805); color: #e2e8f0;
+        display: flex; flex-direction: column; align-items: center; padding: 20px 16px 32px;
+    }
+    h1 { font-size: 18px; letter-spacing: .14em; margin: 4px 0 2px; }
+    .sub { font-size: 12px; color: #94a3b8; margin-bottom: 16px; }
+    .panel { width: 100%; max-width: 460px; background: linear-gradient(180deg, #1b2534, #0f1620);
+             border: 1px solid #334155; border-radius: 16px; padding: 14px; margin-bottom: 12px; }
+    label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #94a3b8; margin: 8px 0 4px; }
+    input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #475569; background: #0b1220; color: #f8fafc; font-size: 15px; }
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+    button { flex: 1; padding: 11px 12px; border-radius: 10px; border: 1px solid #64748b; font-weight: 700; font-size: 13px; cursor: pointer; color: #0f172a; background: linear-gradient(180deg, #fde047, #f59e0b); }
+    button.alt { background: linear-gradient(180deg, #38bdf8, #1d7fa8); color: #f8fafc; }
+    button.ghost { background: #1e293b; color: #e2e8f0; }
+    button:disabled { opacity: .5; cursor: default; }
+    #status { font-size: 12px; color: #7dd3fc; min-height: 16px; margin-top: 8px; }
+    #roster { font-size: 13px; line-height: 1.7; }
+    #roster span.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+    canvas { width: 100%; max-width: 460px; height: 300px; background: #0b1220; border: 1px solid #334155; border-radius: 16px; }
+    .hint { font-size: 11px; color: #64748b; max-width: 460px; text-align: center; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>FORMULA RACING GP</h1>
+<div class="sub">online relay test page</div>
+
+<div class="panel">
+    <label>Server (wss://...)</label>
+    <input id="url" value="ws://localhost:8080">
+    <label>Your name</label>
+    <input id="name" value="Racer" maxlength="14">
+    <label>Room code (to join)</label>
+    <input id="code" placeholder="e.g. AB12C" maxlength="5">
+    <div class="row">
+        <button id="btnConnect" class="alt">CONNECT</button>
+        <button id="btnCreate">CREATE ROOM</button>
+        <button id="btnJoin" class="ghost">JOIN</button>
+    </div>
+    <div class="row">
+        <button id="btnReady" class="ghost">READY</button>
+        <button id="btnDrive" class="ghost">DRIVE TEST</button>
+    </div>
+    <div id="status">not connected</div>
+</div>
+
+<div class="panel">
+    <label>Room players</label>
+    <div id="roster">-</div>
+</div>
+
+<canvas id="map" width="460" height="300"></canvas>
+<div class="hint">"DRIVE TEST" sends a moving position 20 times per second so you can
+open this page on two phones and watch both dots move in the same room.</div>
+
+<script src="netcode.js"></script>
+<script>
+    var net = null;
+    var code = '';
+    var driving = false;
+    var myPos = { x: 0, y: 0 };
+    var remote = [];
+    var ctx = document.getElementById('map').getContext('2d');
+    var statusEl = document.getElementById('status');
+
+    function status(t) { statusEl.textContent = t; }
+
+    function paintRoster(players) {
+        var el = document.getElementById('roster');
+        if (!players || !players.length) { el.textContent = '-'; return; }
+        el.innerHTML = players.map(function (p) {
+            var color = ['#e11d1d', '#1d4ed8', '#facc15', '#10b981', '#f97316', '#7c3aed'][p.carIndex % 6];
+            return '<div><span class="dot" style="background:' + color + '"></span>' +
+                p.name + (p.host ? ' <small style="color:#facc15">(host)</small>' : '') +
+                (p.ready ? ' <small style="color:#4ade80">ready</small>' : '') +
+                ' <small style="color:#64748b">lap ' + p.lap + '</small></div>';
+        }).join('');
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, 460, 300);
+        ctx.strokeStyle = '#1e293b';
+        ctx.strokeRect(0.5, 0.5, 459, 299);
+        var all = [{ id: 'me', x: myPos.x, y: myPos.y, color: '#e11d1d' }];
+        remote.forEach(function (p) {
+            if (p.id === net.you) return;
+            all.push({ id: p.id, x: p.x, y: p.y, color: '#38bdf8' });
+        });
+        all.forEach(function (p) {
+            var x = 230 + p.x * 0.35;
+            var y = 150 + p.y * 0.35;
+            ctx.beginPath();
+            ctx.arc(x, y, 7, 0, Math.PI * 2);
+            ctx.fillStyle = p.color;
+            ctx.fill();
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '11px sans-serif';
+            ctx.fillText(String(p.id), x + 10, y + 4);
+        });
+        requestAnimationFrame(draw);
+    }
+    draw();
+
+    document.getElementById('btnConnect').onclick = function () {
+        var url = document.getElementById('url').value.trim();
+        net = new FRGPNet({ url: url });
+        net.on('hello', function (m) { status('server ok - ' + m.server + ' (max ' + m.maxPlayers + ' players)'); });
+        net.on('joined', function (m) { code = m.code; status('in room ' + m.code); document.getElementById('code').value = m.code; });
+        net.on('players', paintRoster);
+        net.on('countdown', function () { status('countdown...'); });
+        net.on('go', function () { status('GO! race started'); });
+        net.on('results', function (r) { status('results: ' + r.map(function (x) { return x.name; }).join(' > ')); });
+        net.on('error', function (m) { status('error: ' + m); });
+        net.on('snapshot', function (players) { remote = players; });
+        net.connect().then(function () { status('connected'); })
+            .catch(function (e) { status('failed: ' + e.message); });
+    };
+
+    document.getElementById('btnCreate').onclick = function () {
+        if (!net) return status('connect first');
+        net.createRoom(document.getElementById('name').value);
+    };
+
+    document.getElementById('btnJoin').onclick = function () {
+        if (!net) return status('connect first');
+        net.joinRoom(document.getElementById('code').value, document.getElementById('name').value);
+    };
+
+    document.getElementById('btnReady').onclick = function () {
+        if (!net) return;
+        net.setReady(true);
+        status('ready - race starts when everyone is ready');
+    };
+
+    document.getElementById('btnDrive').onclick = function () {
+        if (!net) return status('connect first');
+        driving = !driving;
+        status(driving ? 'drive test on' : 'drive test off');
+        if (!driving) return;
+        var t = 0;
+        var timer = setInterval(function () {
+            if (!driving) { clearInterval(timer); return; }
+            t += 0.05;
+            myPos.x = Math.cos(t) * 220;
+            myPos.y = Math.sin(t * 1.4) * 220;
+            net.sendState(myPos.x, myPos.y, t, 420, 1, Math.floor(t * 10));
+        }, 50);
+    };
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "name": "formula-racing-gp-online",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Online multiplayer relay server for Formula Racing GP (Android/HTML5 racing game)",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node server/index.js",
+    "test:smoke": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "license": "MIT",
+  "author": "Kamlesh Suryawanshi <kamleshsuryawanshi50@gmail.com>"
+}
